@@ -102,6 +102,23 @@ new pcvar_prefix;
 // SQL
 
 new Handle:g_SqlX;
+
+// Threaded query that is skipped (and logged) when the DB handle is not connected
+stock AMXBansQuery(const handler[], const query[], const data[] = {0}, const dataSize = 0)
+{
+	if(g_SqlX == Empty_Handle) {
+		log_amx("[AMXBans] Database not connected, query skipped: %s", handler)
+		return 0
+	}
+	SQL_ThreadQuery(g_SqlX, handler, query, data, dataSize)
+	return 1
+}
+
+// Ban log line, written when a ban is issued
+stock AMXBansLogBan(const admin_nick[], const admin_steamid[], const player_nick[], const player_steamid[], const player_ip[], const reason[], const minutes)
+{
+	log_amx("[AMXBans] %s <%s> banned %s <%s> <%s> for %d min (0 = permanent), reason: %s", admin_nick, admin_steamid, player_nick, player_steamid, player_ip, minutes, reason)
+}
 new g_dbPrefix[32];
 
 new Float:kick_delay = 10.0; //motd_delay from DB
@@ -140,7 +157,7 @@ public banmod_online(id)
 	new data[1]
 	data[0] = id
 
-	SQL_ThreadQuery(g_SqlX, "banmod_online_", pquery, data, 1)
+	AMXBansQuery("banmod_online_", pquery, data, 1)
 }
 
 public banmod_online_(failstate, Handle:query, error[], errnum, data[], size)
@@ -193,7 +210,7 @@ public banmod_online_(failstate, Handle:query, error[], errnum, data[], size)
 
 	data[0] = id
 
-	SQL_ThreadQuery(g_SqlX, "banmod_online_update", pquery, data, 1)
+	AMXBansQuery("banmod_online_update", pquery, data, 1)
 	
 	log_amx("[AMXBans] %L", LANG_SERVER, "SQL_BANMOD_ONLINE", PLUGINVERSION)
 	
@@ -234,7 +251,7 @@ public fetchReasons(id) {
 				ORDER BY re.id", g_dbPrefix, tbl_reasons, g_dbPrefix, tbl_reasons_to_set, g_dbPrefix, tbl_serverinfo, g_ip,g_port)
 	
 	data[0] = id
-	SQL_ThreadQuery(g_SqlX, "fetchReasons_", pquery, data, 1)
+	AMXBansQuery("fetchReasons_", pquery, data, 1)
 	
 	return PLUGIN_HANDLED
 }
@@ -307,7 +324,7 @@ public check_player(id) {
 		FROM `%s%s` WHERE ( (player_id='%s' AND ban_type='S') OR (player_ip='%s' AND ban_type='SI') ) AND expired=0",g_dbPrefix, tbl_bans, player_steamid, player_ip)
 	
 	data[0] = id
-	SQL_ThreadQuery(g_SqlX, "check_player_", pquery, data, 1)
+	AMXBansQuery("check_player_", pquery, data, 1)
 	
 	return PLUGIN_HANDLED
 }
@@ -429,7 +446,7 @@ public check_player_(failstate, Handle:query, error[], errnum, data[], size) {
 		new pquery[1024]
 		formatex(pquery,charsmax(pquery),"UPDATE `%s%s` SET expired=1 WHERE bid=%d",g_dbPrefix, tbl_bans, bid)
 
-		SQL_ThreadQuery(g_SqlX, "insert_to_banhistory", pquery)
+		AMXBansQuery("insert_to_banhistory", pquery)
 		
 		if ( get_pcvar_num(pcvar_debug) >= 1 )
 			log_amx("[AMXBans] PRUNE BAN: %s",pquery)
@@ -452,7 +469,7 @@ public add_kick_to_db(bid) {
 	formatex(pquery,charsmax(pquery),"UPDATE `%s%s` SET `ban_kicks`=`ban_kicks`+1 WHERE `bid`=%d",g_dbPrefix, tbl_bans, bid)
 	
 
-	SQL_ThreadQuery(g_SqlX, "_add_kick_to_db", pquery)
+	AMXBansQuery("_add_kick_to_db", pquery)
 	return PLUGIN_HANDLED
 }
 public _add_kick_to_db(failstate, Handle:query, error[], errnum, data[], size) {
@@ -480,7 +497,7 @@ check_flagged(id)
 	
 	new data[1];
 	data[0] = id;
-	SQL_ThreadQuery(g_SqlX, "_check_flagged", pquery, data, 1);
+	AMXBansQuery("_check_flagged", pquery, data, 1);
 	
 	return PLUGIN_HANDLED;
 }
@@ -543,7 +560,7 @@ remove_flagged(fid)
 	new pquery[1024];
 	formatex(pquery, charsmax(pquery), "DELETE FROM `%s%s` WHERE `fid`=%d", g_dbPrefix, tbl_flagged, fid);
 	
-	SQL_ThreadQuery(g_SqlX, "_remove_flagged", pquery);
+	AMXBansQuery("_remove_flagged", pquery);
 	
 	return PLUGIN_CONTINUE;
 }
@@ -1042,7 +1059,7 @@ public cmdMenuBanDisc(id) {
 	
 	new data[3]
 	data[0] = id
-	SQL_ThreadQuery(g_SqlX, "_cmdMenuBanDisc", pquery, data, 3)
+	AMXBansQuery("_cmdMenuBanDisc", pquery, data, 3)
 	
 	return PLUGIN_HANDLED	
 }
@@ -1087,13 +1104,16 @@ public _cmdMenuBanDisc(failstate, Handle:query, error[], errnum, data[], size)
 	
 	new pquery[1024]
 	
+	new reason_safe[256]
+	mysql_escape_string(g_choiceReason[id],reason_safe,charsmax(reason_safe))
+	AMXBansLogBan(admin_nick, admin_steamid, g_choicePlayerName[id], g_choicePlayerAuthid[id], g_choicePlayerIp[id], g_choiceReason[id], g_choiceTime[id])
 	formatex(pquery, charsmax(pquery), "INSERT INTO `%s%s` (player_id,player_ip,player_nick,admin_ip,admin_id,admin_nick,ban_type,ban_reason,ban_created,ban_length,server_name,server_ip,expired) \
 			VALUES('%s','%s','%s','%s','%s','%s','%s','%s',UNIX_TIMESTAMP(NOW()),%d,'%s','%s:%s',0)", \
-			g_dbPrefix, tbl_bans, g_choicePlayerAuthid[id],g_choicePlayerIp[id],player_name,admin_ip,admin_steamid,admin_nick,g_ban_type[id],g_choiceReason[id],g_choiceTime[id],servername_safe,g_ip,g_port)
+			g_dbPrefix, tbl_bans, g_choicePlayerAuthid[id],g_choicePlayerIp[id],player_name,admin_ip,admin_steamid,admin_nick,g_ban_type[id],reason_safe,g_choiceTime[id],servername_safe,g_ip,g_port)
 	
 	new data[3]
 	data[0] = id
-	SQL_ThreadQuery(g_SqlX, "__cmdMenuBanDisc", pquery, data, 3)
+	AMXBansQuery("__cmdMenuBanDisc", pquery, data, 3)
 	
 	return PLUGIN_HANDLED
 }
@@ -1359,15 +1379,17 @@ FlagPlayer(id) {
 	
 	new pquery[1024]
 	
+	new reason_safe[256]
+	mysql_escape_string(g_choiceReason[id],reason_safe,charsmax(reason_safe))
 	formatex(pquery, charsmax(pquery), "INSERT INTO `%s%s` (`player_ip`,`player_id`,`player_nick`,\
 		`admin_ip`,`admin_id`,`admin_nick`,`reason`,`created`,`length`,`server_ip`) VALUES \
 		('%s','%s','%s','%s','%s','%s','%s',UNIX_TIMESTAMP(NOW()),'%d','%s:%s')",g_dbPrefix, tbl_flagged, \
 		g_choicePlayerIp[id],g_choicePlayerAuthid[id],pname,aip,aauthid,anick,\
-		g_choiceReason[id],g_choiceTime[id],g_ip,g_port)
+		reason_safe,g_choiceTime[id],g_ip,g_port)
 	
 	new data[2]
 	data[0] = id
-	SQL_ThreadQuery(g_SqlX, "_FlagPlayer", pquery, data, 1)
+	AMXBansQuery("_FlagPlayer", pquery, data, 1)
 	
 	g_in_flagging[id]=false
 	
@@ -1390,7 +1412,7 @@ UnflagPlayer(id,announce=0) {
 	new data[2]
 	data[0] = id
 	data[1] = announce
-	SQL_ThreadQuery(g_SqlX, "_UnflagPlayer", pquery, data, 2)
+	AMXBansQuery("_UnflagPlayer", pquery, data, 2)
 	
 	g_in_flagging[id]=false
 	
@@ -1480,7 +1502,7 @@ public cmdMenuBan(id) {
 	new data[3]
 	data[0] = id
 	data[1] = g_choicePlayerId[id]
-	SQL_ThreadQuery(g_SqlX, "_cmdMenuBan", pquery, data, 3)
+	AMXBansQuery("_cmdMenuBan", pquery, data, 3)
 	
 	return PLUGIN_HANDLED	
 }
@@ -1525,15 +1547,18 @@ public _cmdMenuBan(failstate, Handle:query, error[], errnum, data[], size)
 	mysql_escape_string(g_choicePlayerName[id],player_nick,charsmax(player_nick))
 	
 	new pquery[1024]
+	new reason_safe[256]
+	mysql_escape_string(g_choiceReason[id],reason_safe,charsmax(reason_safe))
+	AMXBansLogBan(admin_nick, admin_steamid, g_choicePlayerName[id], g_choicePlayerAuthid[id], g_choicePlayerIp[id], g_choiceReason[id], g_choiceTime[id])
 	formatex(pquery, charsmax(pquery), "INSERT INTO `%s%s` (player_id,player_ip,player_nick,admin_ip,admin_id,admin_nick,ban_type,ban_reason,ban_created,ban_length,server_name,server_ip,expired) \
 			VALUES('%s','%s','%s','%s','%s','%s','%s','%s',UNIX_TIMESTAMP(NOW()),%d,'%s','%s:%s',0)", \
-			g_dbPrefix, tbl_bans, g_choicePlayerAuthid[id],g_choicePlayerIp[id],player_nick,admin_ip,admin_steamid,admin_nick,g_ban_type[id],g_choiceReason[id],g_choiceTime[id],servername_safe,g_ip,g_port)
+			g_dbPrefix, tbl_bans, g_choicePlayerAuthid[id],g_choicePlayerIp[id],player_nick,admin_ip,admin_steamid,admin_nick,g_ban_type[id],reason_safe,g_choiceTime[id],servername_safe,g_ip,g_port)
 	
 	
 	new data[3]
 	data[0] = id
 	data[1] = g_choicePlayerId[id]
-	SQL_ThreadQuery(g_SqlX, "insert_bandetails", pquery, data, 3)
+	AMXBansQuery("insert_bandetails", pquery, data, 3)
 	
 	return PLUGIN_HANDLED
 }
@@ -1662,7 +1687,7 @@ public cmdBan(id, level, cid)
 	
 	new data[1]
 	data[0] = id
-	SQL_ThreadQuery(g_SqlX, "cmd_ban_", pquery, data, 1)
+	AMXBansQuery("cmd_ban_", pquery, data, 1)
 	
 	return PLUGIN_HANDLED
 }
@@ -1759,15 +1784,18 @@ public cmd_ban_(failstate, Handle:query, error[], errnum, data[], size)
 			mysql_escape_string(admin_nick,admin_nick_safe,charsmax(admin_nick_safe))
 			
 			new pquery[1024]
+			new reason_safe[256]
+			mysql_escape_string(g_choiceReason[id],reason_safe,charsmax(reason_safe))
+			AMXBansLogBan(admin_nick, admin_steamid, g_choicePlayerName[id], g_choicePlayerAuthid[id], g_choicePlayerIp[id], g_choiceReason[id], g_choiceTime[id])
 			format(pquery, charsmax(pquery), "INSERT INTO `%s%s` \
 				(player_id,player_ip,player_nick,admin_ip,admin_id,admin_nick,ban_type,ban_reason,ban_created,ban_length,server_name,server_ip,expired) \
 				VALUES('%s','%s','%s','%s','%s','%s','%s','%s',UNIX_TIMESTAMP(NOW()),%d,'%s','%s:%s',0)", \
 				g_dbPrefix, tbl_bans, g_choicePlayerAuthid[id], g_choicePlayerIp[id], player_nick, admin_ip, admin_steamid, admin_nick, g_ban_type[id], \
-				g_choiceReason[id], g_choiceTime[id], server_name, g_ip, g_port)
+				reason_safe, g_choiceTime[id], server_name, g_ip, g_port)
 		
 			new data[3]
 			data[0] = id
-			SQL_ThreadQuery(g_SqlX, "insert_bandetails", pquery, data, 3)
+			AMXBansQuery("insert_bandetails", pquery, data, 3)
 		}
 		else
 		{
@@ -1833,7 +1861,7 @@ public select_amxbans_motd(id,player,bid) {
 	data[0] = id
 	data[1] = bid
 	data[2] = player
-	SQL_ThreadQuery(g_SqlX, "_select_amxbans_motd", pquery, data, 4)
+	AMXBansQuery("_select_amxbans_motd", pquery, data, 4)
 	
 	
 	return PLUGIN_HANDLED
@@ -2266,7 +2294,7 @@ public cmdUnban(id, level, cid)
 	
 	new data[2];
 	data[0] = id;
-	SQL_ThreadQuery(g_SqlX, "cmd_unban_1", pquery, data, 2);
+	AMXBansQuery("cmd_unban_1", pquery, data, 2);
 	
 	return PLUGIN_HANDLED;
 }
@@ -2310,7 +2338,7 @@ public cmd_unban_1(failstate, Handle:query, error[], errnum, data[], size)
 			
 			data[1] = banid;
 			
-			SQL_ThreadQuery(g_SqlX, "cmd_unban_2", pquery, data, 2);
+			AMXBansQuery("cmd_unban_2", pquery, data, 2);
 		}
 		else if (SQL_NumResults(query) == 0)
 		{
@@ -2347,7 +2375,7 @@ public cmd_unban_2(failstate, Handle:query, error[], errnum, data[], size)
 		WHERE `bid` = %d", \
 		g_dbPrefix, tbl_bans, banid);
 		
-		SQL_ThreadQuery(g_SqlX, "cmd_unban_3", pquery, data, 2);
+		AMXBansQuery("cmd_unban_3", pquery, data, 2);
 	}
 }
 

@@ -87,6 +87,6 @@ public announce(id) {
 	if(flagged_end[id] > 0 && flagged_end[id] > get_systime())
 		set_task(60.0,"announce",id)
 }
-public client_disconnect(id) {
+public client_disconnected(id) {
 	if(task_exists(id)) remove_task(id)
 }

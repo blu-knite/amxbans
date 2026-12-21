@@ -248,7 +248,7 @@ public client_putinserver(id)
 	return PLUGIN_CONTINUE
 }
 
-public client_disconnect(id)
+public client_disconnected(id)
 {
 	
 	g_being_banned[id]=false
@@ -318,16 +318,22 @@ loadDefaultBantimes()
 }
 
 /*********    mysql escape functions     ************/
-mysql_escape_string(const source[],dest[],len)
+stock mysql_escape_string(const source[], dest[], len)
 {
-	copy(dest, len, source);
-	replace_all(dest,len,"\\","\\\\");
-	replace_all(dest,len,"\0","\\0");
-	replace_all(dest,len,"\n","\\n");
-	replace_all(dest,len,"\r","\\r");
-	replace_all(dest,len,"\x1a","\Z");
-	replace_all(dest,len,"'","\'");
-	replace_all(dest,len,"^"","\^"");
+	new i, j
+	while(source[i] && j < len - 2) {
+		switch(source[i]) {
+			case '^'': { dest[j++]='\'; dest[j++]='^''; }
+			case '"': { dest[j++]='\'; dest[j++]='"'; }
+			case '\': { dest[j++]='\'; dest[j++]='\'; }
+			case '^n': { dest[j++]='\'; dest[j++]='n'; }
+			case '^r': { dest[j++]='\'; dest[j++]='r'; }
+			case 26:   { dest[j++]='\'; dest[j++]='Z'; }
+			default:   { dest[j++]=source[i]; }
+		}
+		i++
+	}
+	dest[j]=0
 }
 
 mysql_get_username_safe(id,dest[],len)
